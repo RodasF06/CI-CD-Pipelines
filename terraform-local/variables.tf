@@ -1,25 +1,30 @@
+
 variable "region" {
   description = "Region en donde se realizara el despliegue"
-  default     = "us-east-1"
   type        = string
+  default     = "us-east-1"
 }
 
 variable "cidr_block" {
-  description = "Cidr para la vpc"
-  default     = "10.0.0.0/16"
+  description = "Cidr para la VPC"
   type        = string
+  default     = "10.0.0.0/16"
 }
 
 variable "public_cidr_block" {
   description = "Cidr para la subnet publica"
-  default     = "10.0.1.0/24"
   type        = string
 }
 
-variable "ami_id" {
-  description = "ID de la AMI utilizada para desplegar la EC2"
-  type        = string
+variable "deploy_ec2" {
+  description = "Controla si se debe desplegar la instancia EC2"
+  type        = bool
+  default     = false
+}
 
-  # AMI actual de laboratorio
-  default = "ami-0440d3b780d96b29d"
+variable "ami_id" {
+  description = "ID de la Golden AMI construida por Packer"
+  type        = string
+  default     = null
+  nullable    = true
 }

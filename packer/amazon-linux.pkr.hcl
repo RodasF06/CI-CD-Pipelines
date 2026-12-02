@@ -1,4 +1,10 @@
 
+variable "aws_region" {
+  description = "Region de AWS donde se construira la Golden AMI"
+  type        = string
+  default     = "us-east-1"
+}
+
 packer {
   required_plugins {
     amazon = {
@@ -9,10 +15,10 @@ packer {
 }
 
 source "amazon-ebs" "amazon_linux" {
-  region        = "us-east-1"
+  region        = var.aws_region
   instance_type = "t2.micro"
 
-  ami_name        = "cicd-project-golden-ami"
+  ami_name        = "cicd-project-golden-ami-${formatdate("YYYYMMDD-hhmmss", timestamp())}"
   ami_description = "Golden AMI con Docker y AWS CLI para CI/CD"
 
   source_ami_filter {

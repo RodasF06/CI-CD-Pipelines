@@ -62,6 +62,12 @@ resource "aws_iam_role_policy_attachment" "ssm_managed" {
 resource "aws_iam_instance_profile" "ec2_profile" {
   name = "ec2_ecr_profile_v2"
   role = aws_iam_role.ec2_ecr_role.name
+  depends_on = [
+    aws_iam_role_policy_attachment.ecr_read,
+    aws_iam_role_policy_attachment.ssm_managed,
+    aws_iam_role_policy_attachment.ssm_params_attach,
+    aws_iam_role_policy_attachment.cloudwatch_logs_attach
+  ]
 }
 
 resource "aws_iam_policy" "ssm_params_read_policy" {

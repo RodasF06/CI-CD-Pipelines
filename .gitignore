@@ -17,6 +17,9 @@ packer-manifest.json
 *.pkrvars.hcl
 *.pkrvars.json
 
+# Packer cache
+packer_cache/
+
 # Secrets y credenciales
 .env
 .env.*

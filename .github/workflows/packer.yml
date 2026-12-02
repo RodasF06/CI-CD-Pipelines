@@ -1,0 +1,39 @@
+
+name: "Packer - Golden AMI"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ami:
+    name: "Build Golden AMI"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Packer
+        uses: hashicorp/setup-packer@main
+        with:
+          version: "1.8.4"
+
+      - name: Packer Init
+        run: packer init ./packer
+
+      - name: Packer Format Check
+        run: packer fmt -check -recursive ./packer
+
+      - name: Packer Validate
+        run: packer validate ./packer
+
+      - name: Upload Packer Configuration
+        uses: actions/upload-artifact@v4
+        with:
+          name: packer-configuration
+          path: |
+            packer/amazon-linux.pkr.hcl
+            packer/scripts/install-tools.sh

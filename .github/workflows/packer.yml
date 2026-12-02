@@ -6,10 +6,11 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
-  build-ami:
-    name: "Build Golden AMI"
+  validate-packer:
+    name: "Validacion de Packer y autenticacion en AWS"
     runs-on: ubuntu-latest
 
     steps:
@@ -37,3 +38,12 @@ jobs:
           path: |
             packer/amazon-linux.pkr.hcl
             packer/scripts/install-tools.sh
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity

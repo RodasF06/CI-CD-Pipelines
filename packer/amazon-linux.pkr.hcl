@@ -1,3 +1,12 @@
+variable "vpc_id" {
+  description = "ID de la VPC donde se construira la Golden AMI"
+  type        = string
+}
+
+variable "subnet_id" {
+  description = "ID de la subnet publica donde se lanzara la instancia temporal"
+  type        = string
+}
 
 variable "aws_region" {
   description = "Region de AWS donde se construira la Golden AMI"
@@ -15,8 +24,12 @@ packer {
 }
 
 source "amazon-ebs" "amazon_linux" {
-  region        = var.aws_region
-  instance_type = "t2.micro"
+  region                                    = var.aws_region
+  instance_type                             = "t2.micro"
+  temporary_security_group_source_public_ip = true
+  vpc_id                                    = var.vpc_id
+  subnet_id                                 = var.subnet_id
+  associate_public_ip_address               = true
 
   ami_name        = "cicd-project-golden-ami-${formatdate("YYYYMMDD-hhmmss", timestamp())}"
   ami_description = "Golden AMI con Docker y AWS CLI para CI/CD"

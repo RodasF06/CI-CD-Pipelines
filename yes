@@ -1,0 +1,169 @@
+[1mdiff --git a/.github/workflows/terraform-packer-network.yml b/.github/workflows/terraform-packer-network.yml[m
+[1mindex 3cefa0f..f8c3cad 100644[m
+[1m--- a/.github/workflows/terraform-packer-network.yml[m
+[1m+++ b/.github/workflows/terraform-packer-network.yml[m
+[36m@@ -13,6 +13,15 @@[m [mon:[m
+           - "yes"[m
+         default: "no"[m
+ [m
+[32m+[m[32m      confirm_destroy:[m
+[32m+[m[32m        description: "¿Autorizar la destrucción de la infraestructura en AWS?"[m
+[32m+[m[32m        required: true[m
+[32m+[m[32m        type: choice[m
+[32m+[m[32m        options:[m
+[32m+[m[32m          - "no"[m
+[32m+[m[32m          - "yes"[m
+[32m+[m[32m        default: "no"[m
+[32m+[m
+ permissions:[m
+   contents: read[m
+   id-token: write[m
+[36m@@ -22,8 +31,24 @@[m [mconcurrency:[m
+   cancel-in-progress: false[m
+ [m
+ jobs:[m
+[32m+[m
+[32m+[m[32m  validate-inputs:[m
+[32m+[m[32m    name: "Validar operación seleccionada"[m
+[32m+[m[32m    runs-on: ubuntu-latest[m
+[32m+[m
+[32m+[m[32m    steps:[m
+[32m+[m[32m      - name: Prevent Apply and Destroy Together[m
+[32m+[m[32m        run: |[m
+[32m+[m[32m          if [[ "${{ inputs.confirm_apply }}" == "yes" && "${{ inputs.confirm_destroy }}" == "yes" ]]; then[m
+[32m+[m[32m            echo "ERROR: No se puede aplicar y destruir infraestructura en la misma ejecución."[m
+[32m+[m[32m            exit 1[m
+[32m+[m[32m          fi[m
+[32m+[m
+[32m+[m[32m          echo "Validación de inputs completada."[m
+[32m+[m
+   terraform-plan:[m
+     name: "Validar y planificar infraestructura"[m
+[32m+[m[32m    needs: validate-inputs[m
+     runs-on: ubuntu-latest[m
+ [m
+     defaults:[m
+[36m@@ -50,6 +75,11 @@[m [mjobs:[m
+           aws-region: us-east-1[m
+           role-session-name: GitHubActions-Terraform-Network[m
+ [m
+[32m+[m[32m      - name: Verify GitHub OIDC Context[m
+[32m+[m[32m        run: |[m
+[32m+[m[32m          echo "Repository: $GITHUB_REPOSITORY"[m
+[32m+[m[32m          echo "Ref: $GITHUB_REF"[m
+[32m+[m
+       - name: Verify AWS Identity[m
+         run: aws sts get-caller-identity[m
+ [m
+[36m@@ -79,7 +109,7 @@[m [mjobs:[m
+   terraform-apply:[m
+     name: "Aprobación y despliegue de infraestructura"[m
+     needs: terraform-plan[m
+[31m-    if: ${{ inputs.confirm_apply == 'yes' }}[m
+[32m+[m[32m    if: ${{ inputs.confirm_apply == 'yes' && inputs.confirm_destroy != 'yes' }}[m
+     runs-on: ubuntu-latest[m
+ [m
+     environment: aws-network-apply[m
+[36m@@ -122,3 +152,102 @@[m [mjobs:[m
+ [m
+       - name: Verify Deployed Resources[m
+         run: terraform output[m
+[32m+[m
+[32m+[m[32m  terraform-destroy-plan:[m
+[32m+[m[32m    name: "Generar plan de destrucción"[m
+[32m+[m[32m    needs: terraform-plan[m
+[32m+[m[32m    if: ${{ inputs.confirm_destroy == 'yes' && inputs.confirm_apply != 'yes' }}[m
+[32m+[m[32m    runs-on: ubuntu-latest[m
+[32m+[m
+[32m+[m[32m    defaults:[m
+[32m+[m[32m      run:[m
+[32m+[m[32m        working-directory: terraform-packer-network[m
+[32m+[m
+[32m+[m[32m    env:[m
+[32m+[m[32m      AWS_REGION: us-east-1[m
+[32m+[m[32m      TF_IN_AUTOMATION: true[m
+[32m+[m
+[32m+[m[32m    steps:[m
+[32m+[m[32m      - name: Checkout[m
+[32m+[m[32m        uses: actions/checkout@v4[m
+[32m+[m
+[32m+[m[32m      - name: Setup Terraform[m
+[32m+[m[32m        uses: hashicorp/setup-terraform@v3[m
+[32m+[m[32m        with:[m
+[32m+[m[32m          terraform_version: "1.17.2"[m
+[32m+[m
+[32m+[m[32m      - name: Configure AWS Credentials[m
+[32m+[m[32m        uses: aws-actions/configure-aws-credentials@v4[m
+[32m+[m[32m        with:[m
+[32m+[m[32m          role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}[m
+[32m+[m[32m          aws-region: us-east-1[m
+[32m+[m[32m          role-session-name: GitHubActions-Terraform-Destroy-Plan[m
+[32m+[m
+[32m+[m[32m      - name: Verify AWS Identity[m
+[32m+[m[32m        run: aws sts get-caller-identity[m
+[32m+[m
+[32m+[m[32m      - name: Terraform Init[m
+[32m+[m[32m        run: terraform init -input=false[m
+[32m+[m
+[32m+[m[32m      - name: Terraform Destroy Plan[m
+[32m+[m[32m        run: terraform plan -destroy -input=false -no-color -lock-timeout=5m -out=destroy.tfplan[m
+[32m+[m
+[32m+[m[32m      - name: Show Terraform Destroy Plan[m
+[32m+[m[32m        run: terraform show -no-color destroy.tfplan[m
+[32m+[m
+[32m+[m[32m      - name: Upload Terraform Destroy Plan[m
+[32m+[m[32m        uses: actions/upload-artifact@v4[m
+[32m+[m[32m        with:[m
+[32m+[m[32m          name: terraform-network-destroy-plan[m
+[32m+[m[32m          path: terraform-packer-network/destroy.tfplan[m
+[32m+[m[32m          retention-days: 1[m
+[32m+[m
+[32m+[m[32m  terraform-destroy-apply:[m
+[32m+[m[32m    name: "Aprobación y destrucción de infraestructura"[m
+[32m+[m[32m    needs: terraform-destroy-plan[m
+[32m+[m[32m    if: ${{ inputs.confirm_destroy == 'yes' && inputs.confirm_apply != 'yes' }}[m
+[32m+[m[32m    runs-on: ubuntu-latest[m
+[32m+[m
+[32m+[m[32m    environment: aws-network-apply[m
+[32m+[m
+[32m+[m[32m    defaults:[m
+[32m+[m[32m      run:[m
+[32m+[m[32m        working-directory: terraform-packer-network[m
+[32m+[m
+[32m+[m[32m    env:[m
+[32m+[m[32m      AWS_REGION: us-east-1[m
+[32m+[m[32m      TF_IN_AUTOMATION: true[m
+[32m+[m
+[32m+[m[32m    steps:[m
+[32m+[m[32m      - name: Checkout[m
+[32m+[m[32m        uses: actions/checkout@v4[m
+[32m+[m
+[32m+[m[32m      - name: Setup Terraform[m
+[32m+[m[32m        uses: hashicorp/setup-terraform@v3[m
+[32m+[m[32m        with:[m
+[32m+[m[32m          terraform_version: "1.17.2"[m
+[32m+[m
+[32m+[m[32m      - name: Configure AWS Credentials[m
+[32m+[m[32m        uses: aws-actions/configure-aws-credentials@v4[m
+[32m+[m[32m        with:[m
+[32m+[m[32m          role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}[m
+[32m+[m[32m          aws-region: us-east-1[m
+[32m+[m[32m          role-session-name: GitHubActions-Terraform-Destroy[m
+[32m+[m
+[32m+[m[32m      - name: Terraform Init[m
+[32m+[m[32m        run: terraform init -input=false[m
+[32m+[m
+[32m+[m[32m      - name: Download Terraform Destroy Plan[m
+[32m+[m[32m        uses: actions/download-artifact@v4[m
+[32m+[m[32m        with:[m
+[32m+[m[32m          name: terraform-network-destroy-plan[m
+[32m+[m[32m          path: terraform-packer-network[m
+[32m+[m
+[32m+[m[32m      - name: Review Approved Destroy Plan[m
+[32m+[m[32m        run: terraform show -no-color destroy.tfplan[m
+[32m+[m
+[32m+[m[32m      - name: Apply Destroy Plan[m
+[32m+[m[32m        run: terraform apply -input=false -no-color destroy.tfplan[m
+[32m+[m
+[32m+[m[32m      - name: Verify Terraform State[m
+[32m+[m[32m        run: terraform state list[m

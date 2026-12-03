@@ -13,6 +13,15 @@ on:
           - "yes"
         default: "no"
 
+      confirm_destroy:
+        description: "¿Autorizar la destrucción de la infraestructura en AWS?"
+        required: true
+        type: choice
+        options:
+          - "no"
+          - "yes"
+        default: "no"
+
 permissions:
   contents: read
   id-token: write
@@ -22,8 +31,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
+  validate-inputs:
+    name: "Validar operación seleccionada"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Prevent Apply and Destroy Together
+        run: |
+          if [[ "${{ inputs.confirm_apply }}" == "yes" && "${{ inputs.confirm_destroy }}" == "yes" ]]; then
+            echo "ERROR: No se puede aplicar y destruir infraestructura en la misma ejecución."
+            exit 1
+          fi
+
+          echo "Validación de inputs completada."
+
   terraform-plan:
     name: "Validar y planificar infraestructura"
+    needs: validate-inputs
     runs-on: ubuntu-latest
 
     defaults:
@@ -49,6 +74,11 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}
           aws-region: us-east-1
           role-session-name: GitHubActions-Terraform-Network
+
+      - name: Verify GitHub OIDC Context
+        run: |
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Ref: $GITHUB_REF"
 
       - name: Verify AWS Identity
         run: aws sts get-caller-identity
@@ -79,7 +109,7 @@ jobs:
   terraform-apply:
     name: "Aprobación y despliegue de infraestructura"
     needs: terraform-plan
-    if: ${{ inputs.confirm_apply == 'yes' }}
+    if: ${{ inputs.confirm_apply == 'yes' && inputs.confirm_destroy != 'yes' }}
     runs-on: ubuntu-latest
 
     environment: aws-network-apply
@@ -122,3 +152,102 @@ jobs:
 
       - name: Verify Deployed Resources
         run: terraform output
+
+  terraform-destroy-plan:
+    name: "Generar plan de destrucción"
+    needs: terraform-plan
+    if: ${{ inputs.confirm_destroy == 'yes' && inputs.confirm_apply != 'yes' }}
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: terraform-packer-network
+
+    env:
+      AWS_REGION: us-east-1
+      TF_IN_AUTOMATION: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}
+          aws-region: us-east-1
+          role-session-name: GitHubActions-Terraform-Destroy-Plan
+
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Terraform Destroy Plan
+        run: terraform plan -destroy -input=false -no-color -lock-timeout=5m -out=destroy.tfplan
+
+      - name: Show Terraform Destroy Plan
+        run: terraform show -no-color destroy.tfplan
+
+      - name: Upload Terraform Destroy Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-network-destroy-plan
+          path: terraform-packer-network/destroy.tfplan
+          retention-days: 1
+
+  terraform-destroy-apply:
+    name: "Aprobación y destrucción de infraestructura"
+    needs: terraform-destroy-plan
+    if: ${{ inputs.confirm_destroy == 'yes' && inputs.confirm_apply != 'yes' }}
+    runs-on: ubuntu-latest
+
+    environment: aws-network-apply
+
+    defaults:
+      run:
+        working-directory: terraform-packer-network
+
+    env:
+      AWS_REGION: us-east-1
+      TF_IN_AUTOMATION: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}
+          aws-region: us-east-1
+          role-session-name: GitHubActions-Terraform-Destroy
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Download Terraform Destroy Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-network-destroy-plan
+          path: terraform-packer-network
+
+      - name: Review Approved Destroy Plan
+        run: terraform show -no-color destroy.tfplan
+
+      - name: Apply Destroy Plan
+        run: terraform apply -input=false -no-color destroy.tfplan
+
+      - name: Verify Terraform State
+        run: terraform state list

@@ -3,6 +3,15 @@ name: "Terraform - Packer Network"
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: "¿Autorizar el despliegue de la red en AWS?"
+        required: true
+        type: choice
+        options:
+          - "no"
+          - "yes"
+        default: "no"
 
 permissions:
   contents: read
@@ -14,7 +23,7 @@ concurrency:
 
 jobs:
   terraform-plan:
-    name: "Validar y planificar infraestructura de red"
+    name: "Validar y planificar infraestructura"
     runs-on: ubuntu-latest
 
     defaults:
@@ -54,4 +63,62 @@ jobs:
         run: terraform validate
 
       - name: Terraform Plan
-        run: terraform plan -input=false -no-color -lock-timeout=5m
+        run: terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan
+
+      - name: Show Terraform Plan
+        run: terraform show -no-color tfplan
+
+      - name: Upload Terraform Plan
+        if: ${{ inputs.confirm_apply == 'yes' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-network-plan
+          path: terraform-packer-network/tfplan
+          retention-days: 1
+
+  terraform-apply:
+    name: "Aprobación y despliegue de infraestructura"
+    needs: terraform-plan
+    if: ${{ inputs.confirm_apply == 'yes' }}
+    runs-on: ubuntu-latest
+
+    environment: aws-network-apply
+
+    defaults:
+      run:
+        working-directory: terraform-packer-network
+
+    env:
+      AWS_REGION: us-east-1
+      TF_IN_AUTOMATION: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}
+          aws-region: us-east-1
+          role-session-name: GitHubActions-Terraform-Apply
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-network-plan
+          path: terraform-packer-network
+
+      - name: Apply Approved Plan
+        run: terraform apply -input=false -no-color tfplan
+
+      - name: Verify Deployed Resources
+        run: terraform output

@@ -3,6 +3,15 @@ name: "Packer - Golden AMI"
 
 on:
   workflow_dispatch:
+    inputs:
+      build_ami:
+        description: "¿Autorizar la construcción de la Golden AMI?"
+        required: true
+        type: choice
+        options:
+          - validate_only
+          - build
+        default: validate_only
 
 permissions:
   contents: read
@@ -10,8 +19,11 @@ permissions:
 
 jobs:
   validate-packer:
-    name: "Validacion de Packer y autenticacion en AWS"
+    name: "Validacion de Packer"
     runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: us-east-1
 
     steps:
       - name: Checkout
@@ -29,7 +41,11 @@ jobs:
         run: packer fmt -check -recursive ./packer
 
       - name: Packer Validate
-        run: packer validate ./packer
+        run: |
+          packer validate \
+            -var "vpc_id=vpc-00000000000000000" \
+            -var "subnet_id=subnet-00000000000000000" \
+            ./packer
 
       - name: Upload Packer Configuration
         uses: actions/upload-artifact@v4
@@ -39,11 +55,83 @@ jobs:
             packer/amazon-linux.pkr.hcl
             packer/scripts/install-tools.sh
 
-      - name: Configure AWS Credentials
+      # --------------------------------------------------
+      # ETAPA 1: Recuperar outputs de Terraform
+      # --------------------------------------------------
+
+      - name: Configure Terraform AWS Credentials
+        if: inputs.build_ami == 'build'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}
+          role-session-name: GitHubActions-Terraform-Network
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify Terraform AWS Identity
+        if: inputs.build_ami == 'build'
+        run: aws sts get-caller-identity
+
+      - name: Setup Terraform
+        if: inputs.build_ami == 'build'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Terraform Init
+        if: inputs.build_ami == 'build'
+        working-directory: terraform-packer-network
+        run: terraform init -input=false
+
+      - name: Retrieve Terraform Outputs
+        if: inputs.build_ami == 'build'
+        id: terraform-outputs
+        working-directory: terraform-packer-network
+        shell: bash
+        run: |
+          VPC_ID=$(terraform output -raw packer_vpc_id)
+          SUBNET_ID=$(terraform output -raw packer_public_subnet_id)
+
+          if [[ -z "$VPC_ID" || -z "$SUBNET_ID" ]]; then
+            echo "ERROR: Terraform outputs are empty."
+            exit 1
+          fi
+
+          echo "vpc_id=$VPC_ID" >> "$GITHUB_OUTPUT"
+          echo "subnet_id=$SUBNET_ID" >> "$GITHUB_OUTPUT"
+
+          echo "Terraform outputs retrieved successfully."
+
+      # --------------------------------------------------
+      # ETAPA 2: Construccion de Golden AMI con Packer
+      # --------------------------------------------------
+
+      - name: Configure Packer AWS Credentials
+        if: inputs.build_ami == 'build'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: us-east-1
+          role-session-name: GitHubActions-Packer-AMI
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Verify AWS Identity
+      - name: Verify Packer AWS Identity
+        if: inputs.build_ami == 'build'
         run: aws sts get-caller-identity
+
+      - name: Build Golden AMI
+        if: inputs.build_ami == 'build'
+        env:
+          VPC_ID: ${{ steps.terraform-outputs.outputs.vpc_id }}
+          SUBNET_ID: ${{ steps.terraform-outputs.outputs.subnet_id }}
+        run: |
+          packer build \
+            -var "vpc_id=$VPC_ID" \
+            -var "subnet_id=$SUBNET_ID" \
+            ./packer
+
+      - name: Upload Golden AMI Manifest
+        if: inputs.build_ami == 'build'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-ami-manifest
+          path: packer-manifest.json
+          if-no-files-found: error

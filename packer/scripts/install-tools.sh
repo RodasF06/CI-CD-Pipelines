@@ -6,7 +6,7 @@ set -euxo pipefail
 sudo dnf update -y
 
 # Instalar Docker y dependencias
-sudo dnf install -y docker unzip curl
+sudo dnf install -y docker unzip
 
 # Habilitar Docker para futuros arranques
 sudo systemctl enable docker

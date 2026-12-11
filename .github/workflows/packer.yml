@@ -5,11 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       build_ami:
-        description: "¿Autorizar la construcción de la Golden AMI?"
+        description: "Seleccionar el modo de ejecucion"
         required: true
         type: choice
         options:
           - validate_only
+          - integration_check
           - build
         default: validate_only
 
@@ -19,13 +20,17 @@ permissions:
 
 jobs:
   validate-packer:
-    name: "Validacion de Packer"
+    name: "Validar e integrar Packer"
     runs-on: ubuntu-latest
 
     env:
       AWS_REGION: us-east-1
 
     steps:
+      # --------------------------------------------------
+      # ETAPA 1: Validacion de Packer
+      # --------------------------------------------------
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -48,6 +53,7 @@ jobs:
             ./packer
 
       - name: Upload Packer Configuration
+        if: inputs.build_ami != 'build'
         uses: actions/upload-artifact@v4
         with:
           name: packer-configuration
@@ -56,11 +62,11 @@ jobs:
             packer/scripts/install-tools.sh
 
       # --------------------------------------------------
-      # ETAPA 1: Recuperar outputs de Terraform
+      # ETAPA 2: Autenticacion Terraform y lectura de S3
       # --------------------------------------------------
 
       - name: Configure Terraform AWS Credentials
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN_TERRAFORM }}
@@ -68,67 +74,84 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Verify Terraform AWS Identity
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         run: aws sts get-caller-identity
 
       - name: Setup Terraform
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.17.2"
           terraform_wrapper: false
 
       - name: Terraform Init
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         working-directory: terraform-packer-network
         run: terraform init -input=false
 
       - name: Verify Terraform Remote State
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         working-directory: terraform-packer-network
         shell: bash
         run: |
-          echo "Workspace:"
+          echo "=== Terraform workspace ==="
           terraform workspace show
 
-          echo "Terraform state resources:"
+          echo "=== Terraform state resources ==="
           terraform state list
 
-          echo "Terraform outputs:"
+          echo "=== Terraform outputs ==="
           terraform output -json
 
       - name: Retrieve Terraform Outputs
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         id: terraform-outputs
         working-directory: terraform-packer-network
         shell: bash
         run: |
-          echo "Workspace activo:"
-          terraform workspace show
-
-          echo "Outputs disponibles:"
-          terraform output -json
+          set -euo pipefail
 
           VPC_ID=$(terraform output -raw packer_vpc_id)
           SUBNET_ID=$(terraform output -raw packer_public_subnet_id)
 
-          if [[ -z "$VPC_ID" || -z "$SUBNET_ID" ]]; then
-            echo "ERROR: Terraform outputs are empty."
+          if [[ ! "$VPC_ID" =~ ^vpc-[0-9a-f]+$ ]]; then
+            echo "ERROR: Invalid or empty VPC ID."
+            exit 1
+          fi
+
+          if [[ ! "$SUBNET_ID" =~ ^subnet-[0-9a-f]+$ ]]; then
+            echo "ERROR: Invalid or empty subnet ID."
             exit 1
           fi
 
           echo "vpc_id=$VPC_ID" >> "$GITHUB_OUTPUT"
           echo "subnet_id=$SUBNET_ID" >> "$GITHUB_OUTPUT"
 
-          echo "VPC_ID recuperado correctamente."
-          echo "SUBNET_ID recuperado correctamente."
+          echo "Terraform outputs retrieved successfully."
+          echo "VPC_ID: $VPC_ID"
+          echo "SUBNET_ID: $SUBNET_ID"
 
       # --------------------------------------------------
-      # ETAPA 2: Construccion de Golden AMI con Packer
+      # ETAPA 3: Validacion Packer con outputs reales
+      # --------------------------------------------------
+
+      - name: Packer Validate with Terraform Outputs
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
+        env:
+          VPC_ID: ${{ steps.terraform-outputs.outputs.vpc_id }}
+          SUBNET_ID: ${{ steps.terraform-outputs.outputs.subnet_id }}
+        run: |
+          packer validate \
+            -var "vpc_id=$VPC_ID" \
+            -var "subnet_id=$SUBNET_ID" \
+            ./packer
+
+      # --------------------------------------------------
+      # ETAPA 4: Autenticacion del rol Packer
       # --------------------------------------------------
 
       - name: Configure Packer AWS Credentials
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -136,8 +159,12 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Verify Packer AWS Identity
-        if: inputs.build_ami == 'build'
+        if: inputs.build_ami == 'integration_check' || inputs.build_ami == 'build'
         run: aws sts get-caller-identity
+
+      # --------------------------------------------------
+      # ETAPA 5: Construccion Golden AMI
+      # --------------------------------------------------
 
       - name: Build Golden AMI
         if: inputs.build_ami == 'build'

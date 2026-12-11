@@ -76,11 +76,26 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.17.2"
+          terraform_wrapper: false
 
       - name: Terraform Init
         if: inputs.build_ami == 'build'
         working-directory: terraform-packer-network
         run: terraform init -input=false
+
+      - name: Verify Terraform Remote State
+        if: inputs.build_ami == 'build'
+        working-directory: terraform-packer-network
+        shell: bash
+        run: |
+          echo "Workspace:"
+          terraform workspace show
+
+          echo "Terraform state resources:"
+          terraform state list
+
+          echo "Terraform outputs:"
+          terraform output -json
 
       - name: Retrieve Terraform Outputs
         if: inputs.build_ami == 'build'
@@ -88,6 +103,12 @@ jobs:
         working-directory: terraform-packer-network
         shell: bash
         run: |
+          echo "Workspace activo:"
+          terraform workspace show
+
+          echo "Outputs disponibles:"
+          terraform output -json
+
           VPC_ID=$(terraform output -raw packer_vpc_id)
           SUBNET_ID=$(terraform output -raw packer_public_subnet_id)
 
@@ -99,7 +120,8 @@ jobs:
           echo "vpc_id=$VPC_ID" >> "$GITHUB_OUTPUT"
           echo "subnet_id=$SUBNET_ID" >> "$GITHUB_OUTPUT"
 
-          echo "Terraform outputs retrieved successfully."
+          echo "VPC_ID recuperado correctamente."
+          echo "SUBNET_ID recuperado correctamente."
 
       # --------------------------------------------------
       # ETAPA 2: Construccion de Golden AMI con Packer
